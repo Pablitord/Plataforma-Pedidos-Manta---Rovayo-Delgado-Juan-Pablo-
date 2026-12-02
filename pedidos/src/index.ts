@@ -5,7 +5,7 @@ import {Worker} from "node:worker_threads"; //Importar la clase Worker para crea
 import path from "node:path"; //Importar el módulo path para manejar rutas de archivos
 import { medirLatencia, resumenMetricas } from "./metricas";
 import { contarPrimosEnPool, estadoPool } from "./pool";
-import {llamar, aHTTP} from "./inventario-grpc"; //Importar la función llamar desde inventario-grpc.ts
+import {llamar, aHTTP, llamarConReintento} from "./inventario-grpc"; //Importar la función llamar desde inventario-grpc.ts
 
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -97,13 +97,21 @@ app.post("/pedidos", async (req: Request, res: Response) => {
     const inicio = performance.now();
 
     try {
+        const id = randomUUID();
+        await llamarConReintento("reservar", {
+            sku,
+            cantidad,
+            clave: id
+        });
+        /*
         // Reservar stock mediante gRPC
         const reserva = await llamar<{
             sku: string;
             reservado: number;
             restante: number;
         }>("reservar", { sku, cantidad });
-
+        
+        
         // Registrar el pedido si la reserva fue exitosa
         const pedido: Pedido = {
             id: randomUUID(),
@@ -111,6 +119,13 @@ app.post("/pedidos", async (req: Request, res: Response) => {
             cantidad,
             creadoEn: new Date().toISOString()
         };
+        */
+       const pedido: Pedido = {
+        id, 
+        sku, 
+        cantidad, 
+        creadoEn: new Date().toISOString()
+    };
 
         pedidos.push(pedido);
 
