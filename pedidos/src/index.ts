@@ -17,11 +17,14 @@ interface Pedido{
     id: string;
     sku: string;
     cantidad: number;
+    clave: string;
     creadoEn: string,
 }
 const pedidos : Pedido[] = [];
 
 
+const pedidosPorClave = new Map<string, Pedido>();
+const clavesEnProceso = new Set<string>();
 const app = express();
 app.use(express.json());
 app.use(medirLatencia);
@@ -79,55 +82,75 @@ app.get("/pedidos", (_req: Request, res: Response) =>{
 
 
 
+
 app.post("/pedidos", async (req: Request, res: Response) => {
     const { sku, cantidad } = req.body ?? {};
 
-    // Validar los datos recibidos
-    if (
-        typeof sku !== "string" ||
-        !Number.isInteger(cantidad) ||
-        cantidad <= 0
-    ) {
+    if (typeof sku !== "string" || !sku.trim() || !Number.isInteger(cantidad) || cantidad <= 0) {
         res.status(400).json({
             error: "Se requiere un SKU y una cantidad entera positiva"
         });
         return;
     }
 
+    // 1. Obtener la clave enviada por el cliente
+    const claveCliente = req.get("Idempotency-Key")?.trim();
+    const clave = claveCliente || randomUUID();
+
+    // 2. Comprobar si este pedido ya existe
+    const pedidoAnterior = pedidosPorClave.get(clave);
+
+    if (pedidoAnterior) {
+        if (pedidoAnterior.sku !== sku || pedidoAnterior.cantidad !== cantidad
+        ) {
+            res.status(422).json({
+                error: "CLAVE_REUTILIZADA",
+                motivo: "La clave ya pertenece a un pedido con otros datos"
+            });
+            return;
+        }
+
+        // Repetición correcta: no llamar a Inventario
+        res.setHeader("Idempotent-Replayed", "true");
+        res.status(201).json(pedidoAnterior);
+        return;
+    }
+
+    // 3. Detectar doble clic o solicitud simultánea
+    if (clavesEnProceso.has(clave)) {
+        res.status(409).json({
+            error: "PEDIDO_EN_PROCESO",
+            motivo: "Ya existe una solicitud en curso con esta clave"
+        });
+        return;
+    }
+
+    // Bloquear la clave antes de ejecutar operaciones asíncronas
+    clavesEnProceso.add(clave);
+
     const inicio = performance.now();
 
     try {
         const id = randomUUID();
+
+        // 4. Reservar usando siempre la misma clave
         await llamarConReintento("reservar", {
             sku,
             cantidad,
-            clave: id
+            clave
         });
-        /*
-        // Reservar stock mediante gRPC
-        const reserva = await llamar<{
-            sku: string;
-            reservado: number;
-            restante: number;
-        }>("reservar", { sku, cantidad });
-        
-        
-        // Registrar el pedido si la reserva fue exitosa
+
+        // 5. Registrar el pedido exitoso
         const pedido: Pedido = {
-            id: randomUUID(),
+            id,
             sku,
             cantidad,
+            clave,
             creadoEn: new Date().toISOString()
         };
-        */
-       const pedido: Pedido = {
-        id, 
-        sku, 
-        cantidad, 
-        creadoEn: new Date().toISOString()
-    };
 
         pedidos.push(pedido);
+        pedidosPorClave.set(clave, pedido);
 
         res.status(201).json(pedido);
 
@@ -139,13 +162,16 @@ app.post("/pedidos", async (req: Request, res: Response) => {
         const { status, cuerpo } = aHTTP(error);
 
         console.error(
-            "[pedidos] " + cuerpo.error + " " + cuerpo.motivo
+            "[pedidos] " + cuerpo.error + ": " + cuerpo.motivo
         );
 
         res.status(status).json({
             ...cuerpo,
             duracionMs
         });
+
+    } finally {
+        clavesEnProceso.delete(clave);
     }
 });
 
