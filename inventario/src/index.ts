@@ -1,5 +1,5 @@
 import express, { Request, Response } from 'express';
-import { iniciarGrpc } from './grpc'; // Se importa el servidor GRPC desde el archivo grpc.ts
+import { iniciarGrpc, caos } from './grpc'; // Se importa el servidor GRPC desde el archivo grpc.ts
 
 const PORT = Number(process.env.PORT ?? 3001);
 const RETARDO_MS = Number(process.env.RETARDO_MS ?? 1000);
@@ -20,6 +20,12 @@ app.use(express.json());
 
 app.get("/health", (_req: Request, res: Response) =>{
   res.status(200).json({ status: "OK" , servicio: "inventario" });
+}); 
+
+//Servicio que ingresa el valor para ralentizar lentas
+app.post("/caos", (_req: Request, res: Response) => {
+    caos.lentas = Number(_req.query.lentas ?? 1);
+    res.json({lentas: caos.lentas});
 });
 
 //Obetener Todos los Productos
